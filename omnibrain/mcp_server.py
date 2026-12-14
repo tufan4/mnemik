@@ -11,6 +11,7 @@ from .bg_agent import create_background_chat, get_background_chat, list_backgrou
 from .config import load_config
 from .indexer import sync_all
 from .store import BrainStore
+from .vault import sync_vault_to_store
 
 TOOLS_SPEC: list[dict[str, Any]] = [
     {
@@ -119,10 +120,11 @@ class OmniBrainMCPServer:
 
     def __init__(self) -> None:
         self.cfg = load_config()
-        self.store = BrainStore(self.cfg.db_path, self.cfg.notes_dir)
+        self.store = BrainStore(self.cfg.db_path, self.cfg.notes_dir, self.cfg.vault_dir)
 
     def handle_tool_call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name == "memory_search":
+            sync_vault_to_store(self.store, self.cfg.vault_dir)
             rows = self.store.search_memories(
                 str(args.get("query", "")),
                 kind=str(args.get("kind", "")),

@@ -10,6 +10,7 @@ from typing import Any
 
 from .config import BrainConfig
 from .store import BrainStore, utc_now
+from .vault import export_all_memories_to_vault, sync_vault_to_store
 
 
 def _iso_from_mtime(path: Path) -> str:
@@ -247,6 +248,70 @@ def index_codex_root(store: BrainStore, codex_root: Path) -> dict[str, int]:
     return counts
 
 
+def index_single_conversation(
+    store: BrainStore,
+    *,
+    conversation_id: str,
+    transcript_path: Path | None = None,
+    artifact_dir: Path | None = None,
+    workspace: str = "",
+) -> dict[str, int]:
+    """Fast incremental index of a single active conversation (used by the zero-idle Stop hook)."""
+    counts = {"transcripts": 0, "artifacts": 0, "updated": 0}
+    if not conversation_id:
+        return counts
+
+    title = conversation_id
+    if transcript_path and transcript_path.is_file():
+        first_user, text = _extract_transcript_text(transcript_path)
+        if text:
+            title = first_user or conversation_id
+            updated = store.upsert_history_item(
+                item_id=f"ag:.gemini:tr:{conversation_id}",
+                source_client="antigravity",
+                source_root=str(transcript_path.parent),
+                conversation_id=conversation_id,
+                title=title,
+                workspace=workspace,
+                body=text,
+                full_path=str(transcript_path),
+                updated_at=_iso_from_mtime(transcript_path),
+            )
+            counts["transcripts"] += 1
+            if updated:
+                counts["updated"] += 1
+
+    if artifact_dir and artifact_dir.is_dir():
+        for md in artifact_dir.glob("*.md"):
+            if not md.is_file() or md.stat().st_size > 256_000:
+                continue
+            try:
+                md_text = md.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            updated = store.upsert_history_item(
+                item_id=f"ag:.gemini:art:{conversation_id}:{md.name}",
+                source_client="antigravity:artifact",
+                source_root=str(artifact_dir),
+                conversation_id=conversation_id,
+                title=f"{title} / {md.name}",
+                workspace=workspace,
+                body=md_text,
+                full_path=str(md),
+                updated_at=_iso_from_mtime(md),
+            )
+            counts["artifacts"] += 1
+            if updated:
+                counts["updated"] += 1
+
+    return counts
+
+
+def index_single_project_root(store: BrainStore, root: Path) -> dict[str, int]:
+    """Incrementally index docs inside a single project folder."""
+    return index_project_roots(store, [str(root)])
+
+
 def index_project_roots(store: BrainStore, project_roots: list[str]) -> dict[str, int]:
     """Index STATE.md, ARCHITECTURE.md, and README.md from registered external project folders."""
     counts = {"docs": 0, "updated": 0}
@@ -281,12 +346,14 @@ def index_project_roots(store: BrainStore, project_roots: list[str]) -> dict[str
 
 
 def sync_all(cfg: BrainConfig, store: BrainStore) -> dict[str, Any]:
-    """Run incremental zero-token sync across all configured sources."""
-    report: dict[str, Any] = {"antigravity": {}, "codex": {}, "projects": {}}
+    """Run incremental zero-token sync across all configured sources and Obsidian vault."""
+    report: dict[str, Any] = {"antigravity": {}, "codex": {}, "projects": {}, "vault": {}}
     for ag in cfg.antigravity_roots:
         report["antigravity"][ag] = index_antigravity_root(store, Path(ag))
     for cx in cfg.codex_roots:
         report["codex"][cx] = index_codex_root(store, Path(cx))
     report["projects"] = index_project_roots(store, cfg.project_roots)
+    report["vault"] = sync_vault_to_store(store, cfg.vault_dir)
+    export_all_memories_to_vault(store, cfg.vault_dir)
     store.set_meta("last_sync", utc_now())
     return report

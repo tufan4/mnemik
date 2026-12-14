@@ -9,23 +9,35 @@ import unittest
 from pathlib import Path
 
 from omnibrain.config import BrainConfig
+from omnibrain.hooks import handle_pre_invocation, handle_stop
 from omnibrain.indexer import index_antigravity_root, index_codex_root, index_project_roots
 from omnibrain.installer import (
     install_antigravity,
+    install_antigravity_hooks,
     install_codex,
+    install_global_memory_rule,
     uninstall_antigravity,
+    uninstall_antigravity_hooks,
     uninstall_codex,
 )
 from omnibrain.mcp_server import OmniBrainMCPServer
 from omnibrain.store import BrainStore
 from omnibrain.textnorm import build_fts_query, fold_tr, stem_token
+from omnibrain.vault import (
+    DASHBOARD_NAME,
+    INBOX_FOLDER,
+    export_all_memories_to_vault,
+    register_obsidian_vault,
+    sync_vault_to_store,
+)
 
 
 class OmniBrainTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        self.store = BrainStore(self.root / "memory.sqlite3", self.root / "notes")
+        self.vault_dir = self.root / "vault"
+        self.store = BrainStore(self.root / "memory.sqlite3", self.root / "notes", self.vault_dir)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -161,6 +173,124 @@ class OmniBrainTests(unittest.TestCase):
         self.assertNotIn("omnibrain", json.loads(ag_cfg.read_text(encoding="utf-8"))["mcpServers"])
         uninstall_codex(cx_cfg)
         self.assertNotIn("[mcp_servers.omnibrain]", cx_cfg.read_text(encoding="utf-8"))
+
+        # Hooks and rules installer idempotency
+        hooks_cfg = self.root / "hooks.json"
+        install_antigravity_hooks(hooks_cfg, self.root)
+        install_antigravity_hooks(hooks_cfg, self.root)
+        hdata = json.loads(hooks_cfg.read_text(encoding="utf-8"))
+        self.assertIn("omnibrain-memory", hdata)
+        self.assertTrue(hdata["omnibrain-memory"]["enabled"])
+        uninstall_antigravity_hooks(hooks_cfg)
+        self.assertNotIn("omnibrain-memory", json.loads(hooks_cfg.read_text(encoding="utf-8")))
+
+        gemini_md = self.root / "GEMINI.md"
+        gemini_md.write_text("# User Rules\nKeep it clean.\n", encoding="utf-8")
+        install_global_memory_rule(gemini_md)
+        install_global_memory_rule(gemini_md)
+        gtext = gemini_md.read_text(encoding="utf-8")
+        self.assertEqual(gtext.count("BEGIN OMNIBRAIN MEMORY"), 1)
+        self.assertIn("# User Rules", gtext)
+
+    def test_obsidian_two_way_vault_sync_and_registration(self) -> None:
+        self.store.save_memory(
+            title="Cloudflare DNS",
+            body="Use Cloudflare Pages for zero-cost static hosting.",
+            kind="decision",
+            project="agency-engine",
+            tags=["cloudflare", "hosting"],
+        )
+        # Dashboard & project hub generated automatically
+        self.assertTrue((self.vault_dir / DASHBOARD_NAME).is_file())
+        self.assertTrue((self.vault_dir / "04-Projects" / "Project - agency-engine.md").is_file())
+
+        # User creates a manual note in Obsidian 06-Inbox/
+        inbox_note = self.vault_dir / INBOX_FOLDER / "Klima Nisi.md"
+        inbox_note.write_text("# Klima Servisi Fikri\nTeklif formu + Google Harita paketi 12000 TL.\n", encoding="utf-8")
+
+        rep = sync_vault_to_store(self.store, self.vault_dir)
+        self.assertEqual(rep["imported"], 1)
+
+        hits = self.store.search_memories("Klima Servisi Google Harita")
+        self.assertEqual(len(hits), 1)
+        self.assertIn("12000 TL", hits[0]["body"])
+
+        # Re-export must NOT duplicate the user's inbox note into 05-Notes
+        export_all_memories_to_vault(self.store, self.vault_dir)
+        self.assertEqual(len(list((self.vault_dir / "05-Notes").glob("*.md"))), 0)
+
+        # Register vault idempotently in synthetic obsidian.json
+        obs_cfg = self.root / "obsidian.json"
+        r1 = register_obsidian_vault(self.vault_dir, config_path=obs_cfg)
+        r2 = register_obsidian_vault(self.vault_dir, config_path=obs_cfg)
+        self.assertEqual(r1["status"], "registered")
+        self.assertEqual(r2["status"], "already_registered")
+
+    def test_zero_idle_hooks_recall_dedup_and_stop(self) -> None:
+        cfg = BrainConfig(home=self.root, max_inject_chars=900)
+        self.store.save_memory(
+            title="WhatsApp Limit Kurali",
+            body="Gunde 20-30 soguk mesajdan fazlasini atma, hesap kisitlanir.",
+            kind="rule",
+            project="outreach",
+            tags=["whatsapp", "outreach"],
+        )
+        art_dir = self.root / "artifacts"
+        art_dir.mkdir()
+
+        # 1. invocationNum != 0 -> zero injection
+        res_skip_round = handle_pre_invocation(
+            {"invocationNum": 2, "lastUserInput": "WhatsApp mesaj limiti", "conversationId": "c1", "artifactDirectoryPath": str(art_dir)},
+            cfg=cfg,
+            store=self.store,
+        )
+        self.assertEqual(res_skip_round, {})
+
+        # 2. Trivial prompt -> zero injection
+        res_trivial = handle_pre_invocation(
+            {"invocationNum": 0, "lastUserInput": "tamam", "conversationId": "c1", "artifactDirectoryPath": str(art_dir)},
+            cfg=cfg,
+            store=self.store,
+        )
+        self.assertEqual(res_trivial, {})
+
+        # 3. Relevant prompt -> strict PreInvocationHookResult with recall
+        res_hit = handle_pre_invocation(
+            {"invocationNum": 0, "lastUserInput": "WhatsApp limiti neydi?", "conversationId": "c1", "artifactDirectoryPath": str(art_dir)},
+            cfg=cfg,
+            store=self.store,
+        )
+        self.assertIn("injectSteps", res_hit)
+        msg = res_hit["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("WhatsApp Limit Kurali", msg)
+
+        # 4. Repeating same topic in same conversation -> deduplicated (zero repeat bloat)
+        res_dup = handle_pre_invocation(
+            {"invocationNum": 0, "lastUserInput": "WhatsApp limiti neydi?", "conversationId": "c1", "artifactDirectoryPath": str(art_dir)},
+            cfg=cfg,
+            store=self.store,
+        )
+        self.assertEqual(res_dup, {})
+
+        # 5. Stop hook indexes active transcript & allows stop
+        tr = self.root / "transcript.jsonl"
+        tr.write_text(
+            json.dumps({"type": "USER_INPUT", "content": "<USER_REQUEST>Obsidian entegrasyonu</USER_REQUEST>"}) + "\n",
+            encoding="utf-8",
+        )
+        stop_res = handle_stop(
+            {
+                "conversationId": "c-live",
+                "transcriptPath": str(tr),
+                "artifactDirectoryPath": str(art_dir),
+                "terminationReason": "NO_TOOL_CALL",
+                "fullyIdle": True,
+            },
+            cfg=cfg,
+            store=self.store,
+        )
+        self.assertEqual(stop_res, {"decision": "allow"})
+        self.assertTrue(len(self.store.search_history("Obsidian entegrasyonu")) >= 1)
 
 
 if __name__ == "__main__":

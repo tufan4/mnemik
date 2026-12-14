@@ -23,6 +23,9 @@ class BrainConfig:
     antigravity_roots: list[str] = field(default_factory=list)
     codex_roots: list[str] = field(default_factory=list)
     project_roots: list[str] = field(default_factory=list)
+    vault_path: str = ""
+    auto_recall: bool = True
+    max_inject_chars: int = 1200
 
     @property
     def db_path(self) -> Path:
@@ -33,18 +36,28 @@ class BrainConfig:
         return self.home / "notes"
 
     @property
+    def vault_dir(self) -> Path:
+        if self.vault_path.strip():
+            return Path(self.vault_path).expanduser().resolve()
+        return self.home / "vault"
+
+    @property
     def config_path(self) -> Path:
         return self.home / "config.json"
 
     def ensure_dirs(self) -> None:
         self.home.mkdir(parents=True, exist_ok=True)
         self.notes_dir.mkdir(parents=True, exist_ok=True)
+        self.vault_dir.mkdir(parents=True, exist_ok=True)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "antigravity_roots": self.antigravity_roots,
             "codex_roots": self.codex_roots,
             "project_roots": self.project_roots,
+            "vault_path": str(self.vault_dir),
+            "auto_recall": self.auto_recall,
+            "max_inject_chars": self.max_inject_chars,
         }
 
     def save(self) -> None:
@@ -98,6 +111,14 @@ def load_config(home: Path | None = None) -> BrainConfig:
             cfg.antigravity_roots = list(raw.get("antigravity_roots", []))
             cfg.codex_roots = list(raw.get("codex_roots", []))
             cfg.project_roots = list(raw.get("project_roots", []))
+            cfg.vault_path = str(raw.get("vault_path", "") or "")
+            if "auto_recall" in raw:
+                cfg.auto_recall = bool(raw["auto_recall"])
+            if "max_inject_chars" in raw:
+                try:
+                    cfg.max_inject_chars = int(raw["max_inject_chars"])
+                except (TypeError, ValueError):
+                    pass
         except (OSError, ValueError):
             pass
 

@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .vault import register_obsidian_vault
+
 
 def _repo_root() -> Path:
     return Path(__file__).resolve().parent.parent
@@ -142,14 +144,128 @@ def install_claude(config_path: Path | None = None, repo_root: Path | None = Non
     return {"client": "claude", "status": "installed", "path": str(target)}
 
 
-def install_clients(clients: list[str], repo_root: Path | None = None) -> list[dict[str, Any]]:
+def _win_safe_path(path_str: str) -> str:
+    """Avoid unnecessary quotes on Windows cmd /c; quote only if whitespace exists."""
+    if " " not in path_str:
+        return path_str
+    return f'"{path_str}"'
+
+
+def _hook_command(repo_root: Path, event: str) -> str:
+    """Build a reliable cross-platform command string for Antigravity hooks.json."""
+    py = _python_exe()
+    entry = str((repo_root / "omnibrain" / "hook_entry.py").resolve())
+    if sys.platform == "win32":
+        return f"{_win_safe_path(py)} {_win_safe_path(entry)} {event}"
+    return f'"{py}" "{entry}" {event}'
+
+
+def install_antigravity_hooks(hooks_path: Path | None = None, repo_root: Path | None = None) -> dict[str, Any]:
+    """Install zero-idle event-driven PreInvocation and Stop hooks in ~/.gemini/config/hooks.json."""
+    target = hooks_path or (Path.home() / ".gemini" / "config" / "hooks.json")
+    root = (repo_root or _repo_root()).resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _backup(target)
+
+    data: dict[str, Any] = {}
+    if target.exists():
+        raw = target.read_text(encoding="utf-8", errors="replace").strip()
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    data = parsed
+            except ValueError:
+                data = {}
+
+    data["omnibrain-memory"] = {
+        "enabled": True,
+        "PreInvocation": [
+            {
+                "type": "command",
+                "command": _hook_command(root, "pre-invocation"),
+                "timeout": 5,
+            }
+        ],
+        "Stop": [
+            {
+                "type": "command",
+                "command": _hook_command(root, "stop"),
+                "timeout": 10,
+            }
+        ],
+    }
+    target.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return {"component": "antigravity_hooks", "status": "installed", "path": str(target)}
+
+
+def uninstall_antigravity_hooks(hooks_path: Path | None = None) -> dict[str, Any]:
+    target = hooks_path or (Path.home() / ".gemini" / "config" / "hooks.json")
+    if not target.exists():
+        return {"component": "antigravity_hooks", "status": "not_found", "path": str(target)}
+    raw = target.read_text(encoding="utf-8", errors="replace").strip()
+    if not raw:
+        return {"component": "antigravity_hooks", "status": "empty", "path": str(target)}
+    data = json.loads(raw)
+    removed = bool(data.pop("omnibrain-memory", None))
+    target.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return {"component": "antigravity_hooks", "status": "removed" if removed else "absent", "path": str(target)}
+
+
+_RULES_BLOCK_RE = re.compile(
+    r"\n?<!-- BEGIN OMNIBRAIN MEMORY -->.*?<!-- END OMNIBRAIN MEMORY -->\n?",
+    re.DOTALL,
+)
+
+
+def install_global_memory_rule(gemini_md_path: Path | None = None) -> dict[str, Any]:
+    """Append a compact, idempotent OmniBrain memory protocol block to ~/.gemini/GEMINI.md."""
+    target = gemini_md_path or (Path.home() / ".gemini" / "GEMINI.md")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _backup(target)
+
+    existing = target.read_text(encoding="utf-8", errors="replace") if target.exists() else ""
+    cleaned = _RULES_BLOCK_RE.sub("\n", existing).rstrip()
+    block = "\n".join([
+        "<!-- BEGIN OMNIBRAIN MEMORY -->",
+        "## OmniBrain Otomatik Hafıza Protokolü (Sıfır Kota İsrafı)",
+        "- Önemli kalıcı kuralları, mimari kararları ve zor çözülen hataları kullanıcı istemeden `omnibrain.memory_save` ile kısa ve öz kaydet (güncelleyince `supersedes` kullan).",
+        "- Geçmiş sohbet veya proje detayı gerektiğinde sadece ihtiyaç anında `omnibrain.memory_search` veya `omnibrain.history_search` çağır; gereksiz toplu arama yapma.",
+        "<!-- END OMNIBRAIN MEMORY -->",
+    ])
+    new_text = (cleaned + "\n\n" + block + "\n") if cleaned else (block + "\n")
+    target.write_text(new_text, encoding="utf-8")
+    return {"component": "global_rule", "status": "installed", "path": str(target)}
+
+
+def install_obsidian_vault(vault_dir: Path, config_path: Path | None = None) -> dict[str, Any]:
+    """Initialize and register the OmniBrain Obsidian vault."""
+    res = register_obsidian_vault(vault_dir, config_path=config_path)
+    return {"component": "obsidian_vault", **res}
+
+
+def install_clients(
+    clients: list[str],
+    repo_root: Path | None = None,
+    *,
+    with_hooks: bool = True,
+    with_obsidian: bool = True,
+    with_rules: bool = False,
+    vault_dir: Path | None = None,
+) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     for c in clients:
         cl = c.lower().strip()
         if cl == "antigravity":
             results.append(install_antigravity(repo_root=repo_root))
+            if with_hooks:
+                results.append(install_antigravity_hooks(repo_root=repo_root))
         elif cl == "codex":
             results.append(install_codex(repo_root=repo_root))
         elif cl == "claude":
             results.append(install_claude(repo_root=repo_root))
+    if with_obsidian and vault_dir is not None:
+        results.append(install_obsidian_vault(vault_dir))
+    if with_rules:
+        results.append(install_global_memory_rule())
     return results

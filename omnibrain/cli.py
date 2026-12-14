@@ -9,10 +9,18 @@ from pathlib import Path
 
 from . import __version__
 from .config import load_config
+from .hooks import run_hook_cli
 from .indexer import sync_all
-from .installer import install_clients, uninstall_antigravity, uninstall_codex
+from .installer import (
+    install_clients,
+    install_obsidian_vault,
+    uninstall_antigravity,
+    uninstall_antigravity_hooks,
+    uninstall_codex,
+)
 from .mcp_server import OmniBrainMCPServer
 from .store import BrainStore
+from .vault import export_all_memories_to_vault, sync_vault_to_store
 
 
 def _print_json(data: object) -> None:
@@ -54,21 +62,31 @@ def main(argv: list[str] | None = None) -> int:
     p_proj = sub.add_parser("add-project", help="Register an external project folder (read-only doc sync).")
     p_proj.add_argument("path", help="Absolute or relative path to project directory")
 
-    p_inst = sub.add_parser("install", help="Install global MCP server config for AI clients.")
+    p_inst = sub.add_parser("install", help="Install global MCP server, zero-idle hooks, and Obsidian vault.")
     p_inst.add_argument(
         "--clients",
         nargs="+",
         default=["antigravity", "codex"],
         choices=["antigravity", "codex", "claude"],
     )
+    p_inst.add_argument("--no-hooks", action="store_true", help="Skip Antigravity lifecycle hooks installation.")
+    p_inst.add_argument("--no-obsidian", action="store_true", help="Skip Obsidian vault registration.")
+    p_inst.add_argument("--rules", action="store_true", help="Also add compact OmniBrain protocol to ~/.gemini/GEMINI.md.")
 
-    p_uninst = sub.add_parser("uninstall", help="Remove global MCP server config from AI clients.")
+    p_uninst = sub.add_parser("uninstall", help="Remove global MCP server and hooks from AI clients.")
     p_uninst.add_argument(
         "--clients",
         nargs="+",
         default=["antigravity", "codex"],
         choices=["antigravity", "codex"],
     )
+    p_uninst.add_argument("--keep-hooks", action="store_true", help="Keep Antigravity lifecycle hooks.")
+
+    p_hook = sub.add_parser("hook", help="Run an Antigravity lifecycle hook reading JSON from stdin.")
+    p_hook.add_argument("event", choices=["pre-invocation", "stop"])
+
+    p_vault = sub.add_parser("vault", help="Manage the two-way Obsidian Vault.")
+    p_vault.add_argument("action", choices=["sync", "export", "register", "path"])
 
     args = parser.parse_args(argv)
 
@@ -76,8 +94,11 @@ def main(argv: list[str] | None = None) -> int:
         OmniBrainMCPServer().run_stdio()
         return 0
 
+    if args.cmd == "hook":
+        return run_hook_cli(args.event)
+
     cfg = load_config()
-    store = BrainStore(cfg.db_path, cfg.notes_dir)
+    store = BrainStore(cfg.db_path, cfg.notes_dir, cfg.vault_dir)
 
     if args.cmd == "sync":
         report = sync_all(cfg, store)
@@ -147,7 +168,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "install":
-        res = install_clients(args.clients)
+        res = install_clients(
+            args.clients,
+            with_hooks=not args.no_hooks,
+            with_obsidian=not args.no_obsidian,
+            with_rules=args.rules,
+            vault_dir=cfg.vault_dir,
+        )
+        export_all_memories_to_vault(store, cfg.vault_dir)
         _print_json({"installed": res})
         return 0
 
@@ -156,9 +184,24 @@ def main(argv: list[str] | None = None) -> int:
         for c in args.clients:
             if c == "antigravity":
                 res.append(uninstall_antigravity())
+                if not args.keep_hooks:
+                    res.append(uninstall_antigravity_hooks())
             elif c == "codex":
                 res.append(uninstall_codex())
         _print_json({"uninstalled": res})
+        return 0
+
+    if args.cmd == "vault":
+        if args.action == "path":
+            _print_json({"vault_dir": str(cfg.vault_dir)})
+        elif args.action == "register":
+            _print_json(install_obsidian_vault(cfg.vault_dir))
+        elif args.action == "export":
+            n = export_all_memories_to_vault(store, cfg.vault_dir)
+            _print_json({"exported": n, "vault_dir": str(cfg.vault_dir)})
+        elif args.action == "sync":
+            rep = sync_vault_to_store(store, cfg.vault_dir)
+            _print_json({"vault_sync": rep, "vault_dir": str(cfg.vault_dir)})
         return 0
 
     return 0

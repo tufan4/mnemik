@@ -1,3 +1,3 @@
-"""OmniBrain — Folderless, zero-bloat local memory and multi-agent history engine."""
+"""OmniBrain — Zero-idle, zero-bloat local memory, Obsidian vault, and multi-agent context engine."""
 
-__version__ = "1.0.0"
+__version__ = "2.0.0"

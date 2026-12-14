@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from .textnorm import build_fts_query, normalize_for_index
+from .vault import rebuild_dashboard, write_memory_to_vault
 
 
 def utc_now() -> str:
@@ -78,11 +79,12 @@ CREATE TABLE IF NOT EXISTS sync_meta (
 class BrainStore:
     """Thread/process-safe local SQLite FTS5 store with zero external dependencies."""
 
-    def __init__(self, db_path: Path, notes_dir: Path | None = None) -> None:
+    def __init__(self, db_path: Path, notes_dir: Path | None = None, vault_dir: Path | None = None) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.notes_dir = Path(notes_dir) if notes_dir else (self.db_path.parent / "notes")
         self.notes_dir.mkdir(parents=True, exist_ok=True)
+        self.vault_dir = Path(vault_dir) if vault_dir else (self.db_path.parent / "vault")
         self._init_db()
 
     @contextmanager
@@ -139,6 +141,7 @@ class BrainStore:
         supersedes: str = "",
         source: str = "",
         record_id: str | None = None,
+        mirror_to_vault: bool = True,
     ) -> dict[str, Any]:
         """Save or update a structured memory and optionally retire a superseded record."""
         kind_clean = kind.strip().lower()
@@ -207,7 +210,10 @@ class BrainStore:
                     retired.append(sup_id)
                     row = con.execute("SELECT * FROM memories WHERE id = ?", (sup_id,)).fetchone()
                     if row:
-                        self._write_markdown_mirror(self._row_to_memory(row))
+                        retired_rec = self._row_to_memory(row)
+                        self._write_markdown_mirror(retired_rec)
+                        if mirror_to_vault:
+                            write_memory_to_vault(self.vault_dir, retired_rec)
 
         rec = {
             "id": record_id,
@@ -225,7 +231,44 @@ class BrainStore:
             "retired": retired,
         }
         self._write_markdown_mirror(rec)
+        if mirror_to_vault:
+            write_memory_to_vault(self.vault_dir, rec)
+            rebuild_dashboard(self, self.vault_dir)
         return rec
+
+    def get_memory(self, record_id: str) -> dict[str, Any] | None:
+        with self._connect() as con:
+            row = con.execute("SELECT * FROM memories WHERE id = ?", (record_id,)).fetchone()
+            return self._row_to_memory(row) if row else None
+
+    def list_memories(self, *, status: str = "active", limit: int = 200) -> list[dict[str, Any]]:
+        limit = max(1, min(limit, 1000))
+        with self._connect() as con:
+            if status:
+                rows = con.execute(
+                    "SELECT * FROM memories WHERE status = ? ORDER BY updated_at DESC LIMIT ?",
+                    (status, limit),
+                ).fetchall()
+            else:
+                rows = con.execute(
+                    "SELECT * FROM memories ORDER BY updated_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+        return [self._row_to_memory(r) for r in rows]
+
+    def get_vault_hashes(self) -> dict[str, str]:
+        with self._connect() as con:
+            row = con.execute("SELECT value FROM sync_meta WHERE key = 'vault_hashes'").fetchone()
+            if not row:
+                return {}
+            try:
+                parsed = json.loads(row["value"])
+                return parsed if isinstance(parsed, dict) else {}
+            except ValueError:
+                return {}
+
+    def set_vault_hashes(self, hashes: dict[str, str]) -> None:
+        self.set_meta("vault_hashes", json.dumps(hashes, ensure_ascii=False))
 
     def _row_to_memory(self, row: sqlite3.Row) -> dict[str, Any]:
         return {
@@ -437,6 +480,7 @@ class BrainStore:
             ).fetchone()[0]
         return {
             "db_path": str(self.db_path),
+            "vault_dir": str(self.vault_dir),
             "db_size_kb": round(self.db_path.stat().st_size / 1024, 1) if self.db_path.exists() else 0,
             "active_memories": mem_active,
             "retired_memories": mem_retired,
