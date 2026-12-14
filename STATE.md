@@ -1,14 +1,13 @@
-# OmniBrain — State
+# Mnemik — State
 
 ## Current Status
-- Upgraded to **v2.0.0** (pure Python 3.11+ stdlib, zero pip dependencies).
-- Implemented two-way Obsidian Vault engine (`omnibrain/vault.py`) with `00-Dashboard.md` MOC, `[[wikilinks]]`, project hubs, `.obsidian/` graph config, and hash-gated Obsidian → SQLite reverse sync.
-- Implemented zero-idle, event-driven Antigravity lifecycle hooks (`omnibrain/hooks.py` + `omnibrain/hook_entry.py`):
-  - `PreInvocation` (`invocationNum == 0`, trivial-prompt filter, per-conversation dedup, `1,200`-char cap, ~145ms, 0 LLM tokens).
-  - `Stop` (`fullyIdle == true`, single-conversation + active workspace + vault incremental sync, ~135ms, 0 LLM tokens).
-- Installed Obsidian v1.15.1 locally and registered `~/.omni-brain/vault` in `%APPDATA%\obsidian\obsidian.json`.
-- All 7 automated unit/integration tests passing (`0.38s`) and live `cmd /c` hook execution verified end-to-end.
-- Global MCP, Antigravity hooks (`~/.gemini/config/hooks.json`), Codex MCP, Obsidian vault, and compact global rule (`~/.gemini/GEMINI.md`) installed and verified healthy (403 indexed items, 0 warnings).
+- Rebranded and upgraded to **Mnemik v2.1.0** (`tufan4/mnemik` & `tufan4/mnemik-tr`), pure Python 3.11+ stdlib.
+- Fixed all audited gaps from v2.0:
+  - Query-centered SQLite FTS5 `snippet()` in `history_search`.
+  - Automatic archiving of deleted Obsidian notes during reverse-sync.
+  - Multi-client global rule installer/uninstaller (`GEMINI.md`, `AGENTS.md`, `CLAUDE.md`) and full Claude Code uninstall.
+  - Explicit `#remember` / `#rule` / `#hatirla` / `#kural` zero-token capture in `Stop` hook.
+  - CLI `list` & `forget` commands, enhanced `doctor` registration verification, `pyproject.toml`, and GitHub Actions CI.
 
 ## Next Step
-- Publish v2.0.0 to `https://github.com/tufan4/omni-brain` and create the dedicated Turkish edition repository `https://github.com/tufan4/omni-brain-tr`.
+- Run full test suite, install locally, verify live hooks & Obsidian registration, and publish both EN (`tufan4/mnemik`) and TR (`tufan4/mnemik-tr`) repositories.

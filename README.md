@@ -1,63 +1,70 @@
-# OmniBrain
+# Mnemik
+
+[![CI](https://github.com/tufan4/mnemik/actions/workflows/ci.yml/badge.svg)](https://github.com/tufan4/mnemik/actions/workflows/ci.yml)
 
 **Zero-idle, zero-bloat local memory, two-way Obsidian Vault, and multi-agent context engine for AI coding agents.**
 
 Works globally across **Google Antigravity**, **OpenAI Codex**, and **Claude Code** with **0 background daemons**, **0 idle CPU/RAM**, **0 LLM token overhead while indexing**, and automatic event-driven recall. Built with pure Python 3.11+ stdlib and SQLite FTS5.
 
-> 🇹🇷 **Türkçe sürüm / Turkish edition:** [tufan4/omni-brain-tr](https://github.com/tufan4/omni-brain-tr)
+> 🇹🇷 **Türkçe sürüm / Turkish edition:** [tufan4/mnemik-tr](https://github.com/tufan4/mnemik-tr)
 
-## Why OmniBrain v2.0?
+## Why Mnemik?
 
 1. **Zero-Idle, Event-Driven Lifecycle (No Background Loops, No Quota Burn):**
    - Runs **strictly** when you actually talk to an AI (`PreInvocation` once per user prompt with `invocationNum == 0`, and `Stop` when a turn finishes).
    - When you are not messaging an AI, **nothing runs** — 0% CPU, 0 MB RAM, 0 API tokens.
 2. **Automatic Smart Recall Without Prompt Bloat:**
-   - Local SQLite FTS5 + BM25 search injects only relevant, deduplicated context capped at `1,200` chars (~250–300 tokens max).
+   - Local SQLite FTS5 + BM25 search with query-centered snippets injects only relevant, deduplicated context capped at `1,200` chars (~250–300 tokens max).
    - Skips trivial messages (`ok`, `yes`, `tamam`, `devam`) and never injects the same memory twice in a conversation.
    - If nothing matches, injects **0 tokens**.
-3. **Two-Way Obsidian Vault (`~/.omni-brain/vault`):**
+3. **Two-Way Obsidian Vault (`~/.mnemik/vault`):**
    - Automatically maintains a Graph-View-ready Obsidian Vault with YAML frontmatter, `[[wikilinks]]`, `00-Dashboard.md` (Map of Content), color-coded folders (`01-Rules`, `02-Decisions`, `03-Fixes`, `04-Projects`, `05-Notes`, `06-Inbox`), and auto-generated project hubs.
-   - **Write or edit any note directly in Obsidian** (`06-Inbox/` or anywhere in the vault) and OmniBrain automatically indexes it into SQLite FTS5 on the next prompt (hash-gated, <5ms, 0 tokens).
-4. **Automatic Multi-Agent History Discovery:**
-   - Incrementally indexes active and archived local Antigravity conversations, artifacts, GPT Codex sessions, and registered project documentation (`STATE.md`, `ARCHITECTURE.md`, `README.md`) with 0 LLM calls.
-5. **Stale-Proof Decision Tracking:**
-   - Saved rules, architectural decisions, and bug fixes support `supersedes`, automatically retiring outdated records from default recall and updating their Obsidian notes.
+   - **Write, edit, or delete notes directly in Obsidian:** Mnemik automatically syncs additions/edits into SQLite FTS5 and archives deleted notes on the next prompt (SHA-1 hash-gated, <5 ms, 0 tokens).
+4. **Instant Zero-Token `#remember` / `#rule` Capture:**
+   - Prefix any prompt note with `#remember`, `#rule`, `#hatirla`, or `#kural` and Mnemik persists it automatically to SQLite + Obsidian on turn completion with 0 LLM tool calls.
+5. **Multi-Agent History Discovery & Stale-Proof Tracking:**
+   - Incrementally indexes active and archived Antigravity chats, artifacts, GPT Codex sessions, and project docs (`STATE.md`, `ARCHITECTURE.md`, `README.md`) with 0 LLM tokens.
+   - Supports `supersedes` and `forget` to retire outdated decisions cleanly across both SQLite and Obsidian.
 6. **Private & Local by Design:**
-   - Code lives in the repo; all personal state, SQLite indexes, and your Obsidian Vault live strictly in `~/.omni-brain/` (`OMNIBRAIN_HOME`).
+   - Code lives in the repo; all personal data (`memory.sqlite3`, `vault/`, `notes/`, `config.json`) lives strictly in `~/.mnemik/` (`MNEMIK_HOME`).
 
 ## Quickstart
 
 **Requirements:** Python 3.11+ (zero pip dependencies). Optional: [Obsidian](https://obsidian.md/) to browse the visual Graph View and Dashboard.
 
 ```bash
-git clone https://github.com/tufan4/omni-brain.git
-cd omni-brain
+git clone https://github.com/tufan4/mnemik.git
+cd mnemik
 
-# 1. Discover and index local conversation history & Obsidian vault (read-only, 0 LLM tokens)
-python -m omnibrain sync
+# Optional: install `mnemik` CLI command globally (zero external packages)
+pip install -e . --no-deps
 
-# 2. Register MCP server + zero-idle Antigravity hooks + Obsidian vault + compact memory rule
-python -m omnibrain install --clients antigravity codex --rules
-# Optional: include Claude Code -> --clients antigravity codex claude
+# 1. Discover and index local conversation history & Obsidian Vault (0 LLM tokens)
+python -m mnemik sync
 
-# 3. Verify installation, vault, hooks, and index health
-python -m omnibrain doctor
+# 2. Register MCP server + zero-idle Antigravity hooks + Obsidian Vault + compact client rules
+python -m mnemik install --clients antigravity codex --rules
+# Include Claude Code as well: --clients antigravity codex claude --rules
+
+# 3. Verify installation, hooks, Obsidian registration, rules, and index health
+python -m mnemik doctor
 ```
 
-Restart your AI client once to activate the `omnibrain` MCP server and lifecycle hooks.
+Restart your AI client once to activate the `mnemik` MCP server and lifecycle hooks.
 
 ## How Zero-Idle Automation Works
 
 ```text
 You send a prompt
    └──▶ PreInvocation hook (only invocationNum == 0, ~140ms, 0 LLM tokens)
-          ├── Hash-checks Obsidian vault for manual edits (<5ms)
-          ├── Searches SQLite FTS5 for relevant rules/decisions/history
-          ├── Deduplicates per conversation + enforces 1,200-char cap
+          ├── SHA-1 hash check on Obsidian Vault (<5ms; imports edits, archives deletions)
+          ├── BM25 search over SQLite FTS5 for relevant rules/decisions/history snippets
+          ├── Per-conversation deduplication + 1,200-char hard cap
           └── Injects compact recall (or {} if nothing relevant)
 
 AI finishes turn
    └──▶ Stop hook (only when fullyIdle == true, ~130ms, 0 LLM tokens)
+          ├── Captures explicit #remember / #rule / #hatirla / #kural tags
           ├── Incrementally indexes ONLY the current conversation & artifacts
           ├── Syncs active workspace docs (STATE.md / ARCHITECTURE.md)
           └── Returns {"decision": "allow"} — zero background processes remain
@@ -66,32 +73,36 @@ AI finishes turn
 ## CLI Reference
 
 ```bash
-# Incremental zero-token sync (Antigravity, Codex, project docs, Obsidian vault)
-python -m omnibrain sync
+# Incremental zero-token sync (Antigravity, Codex, project docs, Obsidian Vault)
+python -m mnemik sync
 
 # Search curated rules, decisions, and bug fixes
-python -m omnibrain search "deploy" --kind decision
+python -m mnemik search "deploy" --kind decision
 
-# Search past conversations and artifacts across clients
-python -m omnibrain history "authentication"
+# List or archive memories
+python -m mnemik list --kind rule
+python -m mnemik forget rule-a1b2c3d4e5
+
+# Search past conversations and artifacts with query-centered FTS5 snippets
+python -m mnemik history "authentication"
 
 # Save a persistent decision (mirrors immediately to Obsidian Vault & Dashboard)
-python -m omnibrain save --kind decision --title "Auth strategy" --body "Use OAuth2 PKCE." --project myapp
+python -m mnemik save --kind decision --title "Auth strategy" --body "Use OAuth2 PKCE." --project myapp
 
 # Manage the two-way Obsidian Vault
-python -m omnibrain vault path
-python -m omnibrain vault sync
-python -m omnibrain vault export
-python -m omnibrain vault register
+python -m mnemik vault path
+python -m mnemik vault sync
+python -m mnemik vault export
+python -m mnemik vault register
 
 # Register an external project directory (read-only doc sync)
-python -m omnibrain add-project "/path/to/project"
+python -m mnemik add-project "/path/to/project"
 
-# Run health diagnostics
-python -m omnibrain doctor
+# Run full health diagnostics (MCP, hooks, Obsidian, rules, DB stats)
+python -m mnemik doctor
 
-# Cleanly remove global MCP registrations and hooks
-python -m omnibrain uninstall --clients antigravity codex
+# Cleanly remove global MCP registrations, hooks, and rules
+python -m mnemik uninstall --clients antigravity codex claude
 ```
 
 ## MCP Tools
@@ -100,9 +111,9 @@ python -m omnibrain uninstall --clients antigravity codex
 | :--- | :--- |
 | `memory_search` | BM25 search with Turkish/English normalization over active memories and Obsidian notes |
 | `memory_save` | Persist a rule, decision, fix, or note with instant Obsidian Vault mirror and `supersedes` support |
-| `history_search` | On-demand recall over active and archived local conversations, artifacts, and project docs |
-| `bg_chat` | Spawn (`create`), list (`list`), or inspect (`status`) background conversations |
-| `brain_sync` | Trigger fast incremental re-index (including Obsidian vault) and return health stats |
+| `history_search` | On-demand recall over active/archived chats, artifacts, and project docs with FTS5 snippets |
+| `bg_chat` | Spawn (`create`), list (`list`), or inspect (`status`) background Antigravity conversations |
+| `brain_sync` | Trigger fast incremental re-index (including Obsidian Vault) and return health stats |
 
 ## Testing
 

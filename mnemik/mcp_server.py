@@ -1,4 +1,4 @@
-"""Pure-stdlib JSON-RPC 2.0 MCP Stdio Server (5 ultra-lean tools, zero context bloat)."""
+"""Pure-stdlib JSON-RPC 2.0 MCP Stdio Server for Mnemik (5 ultra-lean tools, zero context bloat)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     {
         "name": "memory_search",
         "description": (
-            "Search persistent personal memories, rules, architectural decisions, and bug fixes. "
+            "Search persistent personal memories, rules, architectural decisions, bug fixes, and Obsidian notes. "
             "Automatically excludes superseded/archived entries."
         ),
         "inputSchema": {
@@ -37,7 +37,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     {
         "name": "memory_save",
         "description": (
-            "Save a concise persistent rule, architectural decision, bug fix, or project note. "
+            "Save a concise persistent rule, architectural decision, bug fix, or project note and mirror it to Obsidian. "
             "Pass supersedes=<old_id> to retire an outdated record."
         ),
         "inputSchema": {
@@ -67,7 +67,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         "name": "history_search",
         "description": (
             "Search past AI client conversations (active and archived), generated artifacts, "
-            "and registered project documentation on demand."
+            "and registered project documentation on demand with query-centered snippets."
         ),
         "inputSchema": {
             "type": "object",
@@ -107,15 +107,15 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     {
         "name": "brain_sync",
         "description": (
-            "Run a fast zero-token incremental re-index of local Antigravity/Codex history and "
-            "return health stats (memory counts, rule budget, indexed conversations)."
+            "Run a fast zero-token incremental re-index of local Antigravity/Codex history and Obsidian Vault "
+            "and return health stats."
         ),
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
 
 
-class OmniBrainMCPServer:
+class MnemikMCPServer:
     """Minimal, rock-solid JSON-RPC 2.0 MCP server over stdio."""
 
     def __init__(self) -> None:
@@ -184,7 +184,6 @@ class OmniBrainMCPServer:
         req_id = req.get("id")
         params = req.get("params") or {}
 
-        # Notifications have no id and expect no response
         if req_id is None:
             return None
 
@@ -196,7 +195,7 @@ class OmniBrainMCPServer:
                 "result": {
                     "protocolVersion": proto,
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "omnibrain", "version": __version__},
+                    "serverInfo": {"name": "mnemik", "version": __version__},
                 },
             }
 
