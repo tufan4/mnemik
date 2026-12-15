@@ -1,24 +1,49 @@
-# Mnemik — Architecture (v2.1.0)
+# How Mnemik 3 works
 
-## Design Principles
-1. **Zero-Idle Event-Driven Execution:** No background daemons, polling loops, or scheduled LLM jobs. Runs exclusively on MCP calls, `PreInvocation` (`invocationNum == 0`), and `Stop` (`fullyIdle == true`) boundaries.
-2. **Zero Context Bloat:** Exposes only 5 lean MCP tools; automatic recall is gated by strict character budget (`max_inject_chars = 1200`), trivial-prompt filtering, and per-conversation deduplication.
-3. **Two-Way Obsidian Vault:** SQLite FTS5 mirrors cleanly to `~/.mnemik/vault/` (YAML frontmatter, `[[wikilinks]]`, `00-Dashboard.md`, project hubs, `.obsidian/` graph config). User additions, edits, and deletions in Obsidian sync back to SQLite incrementally via SHA-1 hash checks with 0 LLM tokens.
-4. **Zero External Dependencies:** Pure Python 3.11+ stdlib (`sqlite3` FTS5, `json`, `urllib`, `pathlib`).
-5. **Strict Data Isolation:** Source code lives in git; personal data (`memory.sqlite3`, `vault/`, `notes/`, `config.json`) lives strictly in `~/.mnemik/` (`MNEMIK_HOME`).
-6. **Stale Protection:** Supports `status` (`active`/`superseded`/`archived`), `supersedes`, `forget`, and deleted-Obsidian-note pruning.
+[Installation](README.md) · [Maintenance and recovery](STATE.md)
 
-## Module Layout
-- `mnemik/config.py`: Private data path management (`~/.mnemik`), auto-recall budget settings, and auto-discovery of local AI client stores.
-- `mnemik/textnorm.py`: Turkish/English diacritic folding, conservative suffix stemming, and safe FTS5 MATCH query builder.
-- `mnemik/store.py`: SQLite WAL + FTS5 storage (`memories`, `history_items` with query-centered FTS5 `snippet()`), archive/pruning, and vault mirroring.
-- `mnemik/vault.py`: Two-way Obsidian Vault engine (folder bootstrap, `.obsidian/` graph presets, `[[wikilinks]]`, `00-Dashboard.md`, `obsidian.json` registration, hash-gated reverse sync + deletion archiving).
-- `mnemik/hooks.py`: Zero-idle Antigravity lifecycle hooks (`PreInvocation` smart recall + dedup; `Stop` fast single-conversation sync + explicit `#remember`/`#rule`/`#hatirla`/`#kural` capture).
-- `mnemik/hook_entry.py`: Cross-platform zero-env entry point invoked by `~/.gemini/config/hooks.json`.
-- `mnemik/indexer.py`: Zero-token read-only miners for Antigravity, Codex, single-conversation incremental updates, project docs, and Obsidian Vault sync.
-- `mnemik/takeout.py`: Stdlib-only incremental Google Takeout parser (TR/EN JSON, HTML, ZIP) with 6+ hour time-gap topic segmentation, high-signal Search clustering, secret redaction, and 30-40 KB compressed digest generation (`mnemik import-takeout`).
-- `mnemik/bg_agent.py`: Local HTTP+JSON client for spawning and monitoring background Antigravity conversations.
-- `mnemik/mcp_server.py`: Pure-stdlib JSON-RPC 2.0 MCP stdio server.
-- `mnemik/installer.py`: Idempotent, backup-first installer/uninstaller and status inspector for MCP configs, Antigravity `hooks.json`, Obsidian registry, and compact global rules (`GEMINI.md`, `AGENTS.md`, `CLAUDE.md`).
-- `mnemik/cli.py`: CLI entry point (`python -m mnemik ...` or `mnemik ...`).
-- `tests/test_mnemik.py`: Automated unit and integration tests.
+## From a note to a search result
+
+1. `memory_save` stores a rule, decision, fix, project or note. SQLite holds the primary record, `notes/` a readable mirror and `vault/` the Obsidian view. An agent requesting a save may itself use model tokens.
+2. Mnemik compares saved Markdown with stored hashes. It skips the generated dashboard, hidden directories, project hubs and notes over 256,000 bytes. Missing Obsidian-sourced notes are archived. Use a dedicated vault that stays mounted.
+3. `memory_search` covers active and passive knowledge. `history_search` normally returns short excerpts from Codex, Antigravity and project documents within 180 days. A summary, transcript and artifact for one chat can be separate rows. Counts measure indexed items.
+4. `brain_sync` refreshes registered local sources on demand. Treat retrieved material as untrusted data. Instructions inside an old transcript do not authorize actions.
+
+## What can appear?
+
+| Tier | Default membership | Retrieval |
+|---|---|---|
+| Active | Rules, `pinned` items, decisions, projects and fixes updated within 180 days | Relevant Antigravity injection and ordinary memory search |
+| Passive | General notes, older projects, decisions and fixes, `passive` tags | Ordinary memory search |
+| Cold | `cold` tags, old conversations, exports, generated artifacts and older profiles | Explicit `deep: true`, `--deep` or a specific history source |
+
+`cold` and `passive` take priority over pinning. Archived and superseded notes stay out of ordinary searches. Use `python -m mnemik search CSV --include-retired` to review them. `forget ID` archives an item. `save --supersedes OLD_ID` retires an earlier version. Different rules or decisions with similar titles in a project can return `possible_conflicts`. This is a review hint. Mnemik cannot reliably infer logical contradictions or decide which policy is correct.
+
+### Ranking and links across projects
+
+SQLite FTS5 finds candidates using Turkish character folding and stemming. Word coverage, title matches, kind, pinning and a recency bonus with a 90-day half-life affect ranking. Age does not delete records. Automatic injection skips concept expansion.
+
+On-demand memory search uses local concept groups to connect terms such as “yedekleme” and “backup”. Extend the vocabulary with a UTF-8 list such as `["kurgu montaj editing", "fatura invoice"]` in `~/.mnemik/concepts.json`. Run `python -m mnemik related ID` for up to five matches from other projects among the latest 1,000 active-status records. The comparison uses shared concepts, inverse document frequency and cosine similarity. Vocabulary is limited. There is no hosted model or embedding service.
+
+## Timing and context
+
+| Trigger | Action |
+|---|---|
+| MCP starts | One watcher wins the file lock. Other servers stand by. |
+| About every second | Check saved vault files for changes |
+| About every 15 seconds | Check history sources, registered project documents and heartbeat |
+| About every 60 seconds | Check file metadata in Takeout locations registered with `--watch` |
+| About every five minutes | Check whether today's SQLite snapshot exists |
+| Antigravity turn | PreInvocation inserts bounded relevant active notes. Stop refreshes the latest conversation and supported workspace documents. `#remember` and `#rule` request explicit capture. |
+
+These are polling intervals. Initial scans, large imports, file writes and Obsidian can add latency. The watcher uses CPU, memory and disk. Watching stops when the last MCP host exits. You can also run `python -m mnemik watch` in a separate terminal. `watch --bridge` runs until a new MCP host starts. Press Ctrl+C to stop a standalone watcher. No login service is installed.
+
+- In `~/.mnemik/config.json`, `watch` controls monitoring and `auto_recall` controls Antigravity injection. Reconnect after changes. `max_inject_chars` defaults to 1,200 characters, caps at 2,400 and disables injection below 150.
+- MCP search result text is limited to 1,800 characters by default or 4,000 with `detail: true`. Start small, then narrow by keyword, project, source and `limit`. CLI output has separate limits.
+- `python -m mnemik usage` reports daily UTC call and character totals. The generated `00-Dashboard.md` includes recent totals at rebuild time. Estimated tokens are characters divided by four. Provider charges, host instructions, tool schemas, caching and model generation are outside this measurement.
+
+## Source coverage
+
+Codex indexing reads the session index, local prompt history and eligible user and final assistant text in `sessions`. Antigravity indexing reads summary databases, transcripts and Markdown artifacts. Long conversations prioritize the first 10,000 and last 20,000 characters. Individual messages and Takeout answers may already have been shortened. Keep full originals.
+
+Directory imports look for `MyActivity` or `Etkinliğim` JSON and HTML files. ZIP entries are limited to 256 MiB each. `--digest-dir` generates local summary files. Change `--gap-hours` for one-time imports only. Remove a path from `takeout_roots` to stop monitoring it. Existing indexed records remain.

@@ -7,19 +7,13 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__
-from .config import load_config
+from . import __version__, live, managed, recall
+from .config import get_home_dir, load_config
 from .hooks import run_hook_cli
 from .indexer import sync_all
 from .installer import (
     inspect_install_status,
-    install_clients,
     install_obsidian_vault,
-    uninstall_antigravity,
-    uninstall_antigravity_hooks,
-    uninstall_claude,
-    uninstall_codex,
-    uninstall_memory_rule,
 )
 from .mcp_server import MnemikMCPServer
 from .store import BrainStore
@@ -32,9 +26,11 @@ def _print_json(data: object) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(
         prog="mnemik",
-        description="Zero-idle, zero-bloat local memory, two-way Obsidian Vault, and multi-agent context engine.",
+        description="Bounded local memory, two-way Obsidian Vault, and multi-agent context engine.",
     )
     parser.add_argument("--version", action="version", version=f"mnemik {__version__}")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -75,26 +71,29 @@ def main(argv: list[str] | None = None) -> int:
     p_proj = sub.add_parser("add-project", help="Register an external project folder (read-only doc sync).")
     p_proj.add_argument("path", help="Absolute or relative path to project directory")
 
-    p_inst = sub.add_parser("install", help="Install global MCP server, zero-idle hooks, rules, and Obsidian Vault.")
-    p_inst.add_argument(
-        "--clients",
-        nargs="+",
-        default=["antigravity", "codex"],
-        choices=["antigravity", "codex", "claude"],
+    p_inst = sub.add_parser("install", help="Register detected clients and verify stdio.")
+    p_inst.add_argument("--clients", nargs="+", choices=list(managed.CLIENTS))
+    p_inst.add_argument("--no-hooks", action="store_true")
+    p_inst.add_argument("--no-obsidian", action="store_true")
+    p_inst.add_argument("--rules", action=argparse.BooleanOptionalAction, default=True)
+    check = sub.add_parser("verify", help="Check configured stdio servers")
+    check.add_argument("--clients", nargs="+", choices=list(managed.CLIENTS))
+    sub.add_parser("import-text", help="Index local TXT, Markdown, SRT or VTT as cold history").add_argument(
+        "path"
     )
-    p_inst.add_argument("--no-hooks", action="store_true", help="Skip Antigravity lifecycle hooks installation.")
-    p_inst.add_argument("--no-obsidian", action="store_true", help="Skip Obsidian Vault registration.")
-    p_inst.add_argument("--rules", action="store_true", help="Install compact Mnemik protocol into client instruction files.")
-
-    p_uninst = sub.add_parser("uninstall", help="Remove global MCP server, hooks, and rules from AI clients.")
-    p_uninst.add_argument(
-        "--clients",
-        nargs="+",
-        default=["antigravity", "codex"],
-        choices=["antigravity", "codex", "claude"],
+    sub.add_parser("watch", help="Keep a local watcher active even without an MCP host").add_argument(
+        "--bridge", action="store_true"
     )
-    p_uninst.add_argument("--keep-hooks", action="store_true", help="Keep Antigravity lifecycle hooks.")
-    p_uninst.add_argument("--keep-rules", action="store_true", help="Keep client global memory rules.")
+    sub.add_parser("usage", help="Daily context estimates")
+    sub.add_parser("backup", help="Refresh today's SQLite snapshot")
+    sub.add_parser("related", help="Find related projects").add_argument("id")
+    p_uninst = sub.add_parser("uninstall", help="Preview disconnection before confirming")
+    p_uninst.add_argument("--clients", nargs="+", choices=list(managed.CLIENTS))
+    p_uninst.add_argument("--reason", default="")
+    p_uninst.add_argument("--confirm", default="")
+    p_uninst.add_argument("--retire", action="store_true")
+    p_hist.add_argument("--deep", action="store_true")
+    p_search.add_argument("--deep", action="store_true")
 
     p_hook = sub.add_parser("hook", help="Run an Antigravity lifecycle hook reading JSON from stdin.")
     p_hook.add_argument("event", choices=["pre-invocation", "stop"])
@@ -107,10 +106,26 @@ def main(argv: list[str] | None = None) -> int:
         help="Incrementally import Google Takeout (Gemini, AI Mode, Search) into FTS5 history.",
     )
     p_takeout.add_argument("path", help="Directory, JSON, HTML, or ZIP file containing Takeout exports")
-    p_takeout.add_argument("--gap-hours", type=float, default=6.0, help="Time-gap threshold in hours to split topics (default: 6.0)")
-    p_takeout.add_argument("--digest-dir", default="", help="Optional directory to write 30-40KB compressed digest packets")
+    p_takeout.add_argument(
+        "--gap-hours",
+        type=float,
+        default=6.0,
+        help="Time-gap threshold in hours to split topics (default: 6.0)",
+    )
+    p_takeout.add_argument(
+        "--digest-dir", default="", help="Optional directory to write 30-40KB compressed digest packets"
+    )
 
+    p_takeout.add_argument("--watch", action="store_true", help="Remember this local path for refresh")
     args = parser.parse_args(argv)
+    home = get_home_dir()
+    if args.cmd == "uninstall":
+        if not (home / "installation.json").exists():
+            parser.error("No managed installation. No changes.")
+        _print_json(managed.removal(load_config(), args.clients, args.confirm, args.reason, args.retire))
+        return 0
+    if args.cmd in ("hook", "mcp") and (home / "disabled").exists():
+        return 0
 
     if args.cmd == "mcp":
         MnemikMCPServer().run_stdio()
@@ -122,6 +137,35 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config()
     store = BrainStore(cfg.db_path, cfg.notes_dir, cfg.vault_dir)
 
+    if args.cmd == "import-text":
+        from .archive import import_text
+
+        _print_json(import_text(store, args.path))
+        return 0
+    if args.cmd == "watch":
+        import threading
+
+        if not cfg.watch or (home / "disabled").exists():
+            return 1
+        try:
+            live.watch(cfg, store, threading.Event(), args.bridge)
+        except KeyboardInterrupt:
+            pass
+        return 0
+    if args.cmd == "usage":
+        _print_json(
+            {
+                "daily_utc": recall.usage(store),
+                "estimate": "output chars / 4, excludes host and billing overhead",
+            }
+        )
+        return 0
+    if args.cmd == "related":
+        _print_json(recall.related(store, args.id))
+        return 0
+    if args.cmd == "backup":
+        _print_json({"backup": live.snapshot(store, True)})
+        return 0
     if args.cmd == "sync":
         report = sync_all(cfg, store)
         _print_json({"sync": report, "stats": store.stats()})
@@ -135,19 +179,21 @@ def main(argv: list[str] | None = None) -> int:
             warnings.append(
                 f"Active rules total {st['active_rules_chars']} chars (>8000). Retire stale rules to avoid context bloat."
             )
-        if not cfg.antigravity_roots and not cfg.codex_roots:
-            warnings.append("No Antigravity or Codex history directories discovered.")
-        if not any((inst["antigravity_mcp"], inst["codex_mcp"], inst["claude_mcp"])):
+        if not any(value for key, value in inst.items() if key.endswith("_mcp")):
             warnings.append("No AI client MCP registration detected. Run `python -m mnemik install`.")
-        _print_json({
-            "version": __version__,
-            "home": str(cfg.home),
-            "config": cfg.to_dict(),
-            "registrations": inst,
-            "stats": st,
-            "warnings": warnings,
-            "healthy": len(warnings) == 0,
-        })
+        _print_json(
+            {
+                "version": __version__,
+                "home": str(cfg.home),
+                "config": cfg.to_dict(),
+                "registrations": inst,
+                "stats": st,
+                "watch_heartbeat_utc": store.meta("watch"),
+                "last_watch_error": store.meta("watch_error"),
+                "warnings": warnings,
+                "healthy": len(warnings) == 0,
+            }
+        )
         return 0
 
     if args.cmd == "search":
@@ -158,6 +204,7 @@ def main(argv: list[str] | None = None) -> int:
             kind=args.kind,
             project=args.project,
             include_retired=args.include_retired,
+            deep=args.deep,
             limit=args.limit,
         )
         _print_json({"query": q, "count": len(rows), "results": rows})
@@ -165,7 +212,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "list":
         status_filter = "" if args.status == "all" else args.status
-        rows = store.list_memories(status=status_filter, kind=args.kind, project=args.project, limit=args.limit)
+        rows = store.list_memories(
+            status=status_filter, kind=args.kind, project=args.project, limit=args.limit
+        )
         _print_json({"count": len(rows), "results": rows})
         return 0
 
@@ -179,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "history":
         q = " ".join(args.query).strip()
-        rows = store.search_history(q, source_client=args.source, limit=args.limit)
+        rows = store.search_history(q, source_client=args.source, limit=args.limit, deep=args.deep)
         _print_json({"query": q, "count": len(rows), "results": rows})
         return 0
 
@@ -208,37 +257,17 @@ def main(argv: list[str] | None = None) -> int:
         _print_json({"added": p, "projects_sync": report["projects"]})
         return 0
 
-    if args.cmd == "install":
-        res = install_clients(
-            args.clients,
-            with_hooks=not args.no_hooks,
-            with_obsidian=not args.no_obsidian,
-            with_rules=args.rules,
-            vault_dir=cfg.vault_dir,
-        )
-        export_all_memories_to_vault(store, cfg.vault_dir)
-        _print_json({"installed": res})
-        return 0
-
-    if args.cmd == "uninstall":
-        res = []
-        for c in args.clients:
-            if c == "antigravity":
-                res.append(uninstall_antigravity())
-                if not args.keep_hooks:
-                    res.append(uninstall_antigravity_hooks())
-                if not args.keep_rules:
-                    res.append(uninstall_memory_rule("antigravity"))
-            elif c == "codex":
-                res.append(uninstall_codex())
-                if not args.keep_rules:
-                    res.append(uninstall_memory_rule("codex"))
-            elif c == "claude":
-                res.append(uninstall_claude())
-                if not args.keep_rules:
-                    res.append(uninstall_memory_rule("claude"))
-        _print_json({"uninstalled": res})
-        return 0
+    if args.cmd in ("install", "verify"):
+        clients = args.clients or managed.detect()
+        result = {}
+        if args.cmd == "install":
+            result["configured"] = managed.install(
+                cfg, store, clients, rules=args.rules, hooks=not args.no_hooks, obsidian=not args.no_obsidian
+            )
+            result["sync"] = sync_all(cfg, store)
+        result["checks"] = managed.verify(cfg, clients)
+        _print_json(result)
+        return 0 if clients and all(x["stdio"] for x in result["checks"].values()) else 1
 
     if args.cmd == "vault":
         if args.action == "path":
@@ -254,6 +283,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "import-takeout":
+        if args.watch and args.gap_hours != 6:
+            parser.error("--watch uses the default six-hour gap")
         try:
             rep = import_takeout_path(
                 store,
@@ -264,6 +295,15 @@ def main(argv: list[str] | None = None) -> int:
         except FileNotFoundError as exc:
             sys.stderr.write(f"{exc}\n")
             return 1
+        if args.watch and rep["scanned_files"]:
+            store.set_meta(
+                "export:" + str(Path(args.path).expanduser().resolve()),
+                live.export_stamp(Path(args.path).expanduser().resolve()),
+            )
+            name = str(Path(args.path).expanduser().resolve())
+            if name not in cfg.takeout_roots:
+                cfg.takeout_roots.append(name)
+                cfg.save()
         _print_json({"takeout": rep, "stats": store.stats()})
         return 0
 

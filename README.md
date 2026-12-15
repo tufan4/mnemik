@@ -1,126 +1,105 @@
-# Mnemik
+# Mnemik 3 · Local memory across agents
 
-[![CI](https://github.com/tufan4/mnemik/actions/workflows/ci.yml/badge.svg)](https://github.com/tufan4/mnemik/actions/workflows/ci.yml)
+[Türkçe](https://github.com/tufan4/mnemik-tr) · [How it works](ARCHITECTURE.md) · [Recovery and troubleshooting](STATE.md) · [MIT](LICENSE)
 
-**Zero-idle, zero-bloat local memory, two-way Obsidian Vault, and multi-agent context engine for AI coding agents.**
+Record a project decision in Antigravity and look it up in Codex the next day. Mnemik connects selected clients to a shared SQLite index and Markdown vault. You can pick up earlier work without pasting a whole conversation into every new session.
 
-Works globally across **Google Antigravity**, **OpenAI Codex**, and **Claude Code** with **0 background daemons**, **0 idle CPU/RAM**, **0 LLM token overhead while indexing**, and automatic event-driven recall. Built with pure Python 3.11+ stdlib and SQLite FTS5.
+**Mnemik sends no data to its developer.** There is no telemetry, advertising, account sign-in or remote model call in the memory service. It reads local files and returns results to the requesting agent. A cloud agent may send that text to its provider. [See privacy and data boundaries](#privacy).
 
-> 🇹🇷 **Türkçe sürüm / Turkish edition:** [tufan4/mnemik-tr](https://github.com/tufan4/mnemik-tr)
+## 1. Ask an agent to install it
 
-## Why Mnemik?
+Paste this message into an agent with terminal and file access.
 
-1. **Zero-Idle, Event-Driven Lifecycle (No Background Loops, No Quota Burn):**
-   - Runs **strictly** when you actually talk to an AI (`PreInvocation` once per user prompt with `invocationNum == 0`, and `Stop` when a turn finishes).
-   - When you are not messaging an AI, **nothing runs** — 0% CPU, 0 MB RAM, 0 API tokens.
-2. **Automatic Smart Recall Without Prompt Bloat:**
-   - Local SQLite FTS5 + BM25 search with query-centered snippets injects only relevant, deduplicated context capped at `1,200` chars (~250–300 tokens max).
-   - Skips trivial messages (`ok`, `yes`, `tamam`, `devam`) and never injects the same memory twice in a conversation.
-   - If nothing matches, injects **0 tokens**.
-3. **Two-Way Obsidian Vault (`~/.mnemik/vault`):**
-   - Automatically maintains a Graph-View-ready Obsidian Vault with YAML frontmatter, `[[wikilinks]]`, `00-Dashboard.md` (Map of Content), color-coded folders (`01-Rules`, `02-Decisions`, `03-Fixes`, `04-Projects`, `05-Notes`, `06-Inbox`), and auto-generated project hubs.
-   - **Write, edit, or delete notes directly in Obsidian:** Mnemik automatically syncs additions/edits into SQLite FTS5 and archives deleted notes on the next prompt (SHA-1 hash-gated, <5 ms, 0 tokens).
-4. **Instant Zero-Token `#remember` / `#rule` Capture:**
-   - Prefix any prompt note with `#remember`, `#rule`, `#hatirla`, or `#kural` and Mnemik persists it automatically to SQLite + Obsidian on turn completion with 0 LLM tool calls.
-5. **Multi-Agent History Discovery & Stale-Proof Tracking:**
-   - Incrementally indexes active and archived Antigravity chats, artifacts, GPT Codex sessions, and project docs (`STATE.md`, `ARCHITECTURE.md`, `README.md`) with 0 LLM tokens.
-   - Supports `supersedes` and `forget` to retire outdated decisions cleanly across both SQLite and Obsidian.
-6. **Private & Local by Design:**
-   - Code lives in the repo; all personal data (`memory.sqlite3`, `vault/`, `notes/`, `config.json`) lives strictly in `~/.mnemik/` (`MNEMIK_HOME`).
+> Install Mnemik from https://github.com/tufan4/mnemik using the agent procedure in the README. Connect every detected supported agent and verify each one. Preserve my settings. Skip optional archives. Report what passed, what could not be verified and which clients need a reload.
 
-## Quickstart
+For one client, replace “every detected supported agent” with “only Codex”. For a pair, use “only Codex and Antigravity”. Either agent can perform the installation for both. Install just one language edition.
 
-**Requirements:** Python 3.11+ (zero pip dependencies). Optional: [Obsidian](https://obsidian.md/) to browse the visual Graph View and Dashboard.
+### Agent procedure
 
-```bash
+1. Check Python 3.11+, SQLite FTS5 and Git. Respect the requested client list. Otherwise use the supported profiles below. A directory can remain after an application has been removed.
+2. Clone into a stable user-owned folder. If the checkout exists, verify the remote and preserve local changes. Keep personal data outside Git.
+3. Run the commands below from the checkout. For selected clients pass the same `--clients` list to both `install` and `verify`. Use defaults without asking routine setup questions. Respect any required client trust prompts and host permissions.
+4. Check `stdio: true`, version, rule and hook fields for each selected profile. If an actual in-client MCP lookup is available, test with a known benign note. State exactly which checks ran.
+5. Report the `doctor` summary. Do not import optional archives, initiate chats or upload data without a request.
+
+## 2. Manual installation and verification
+
+```sh
 git clone https://github.com/tufan4/mnemik.git
 cd mnemik
-
-# Optional: install `mnemik` CLI command globally (zero external packages)
-pip install -e . --no-deps
-
-# 1. Discover and index local conversation history & Obsidian Vault (0 LLM tokens)
-python -m mnemik sync
-
-# 2. Register MCP server + zero-idle Antigravity hooks + Obsidian Vault + compact client rules
-python -m mnemik install --clients antigravity codex --rules
-# Include Claude Code as well: --clients antigravity codex claude --rules
-
-# 3. Verify installation, hooks, Obsidian registration, rules, and index health
+python -c "import sys,sqlite3; assert sys.version_info >= (3,11); sqlite3.connect(':memory:').execute('CREATE VIRTUAL TABLE t USING fts5(x)')"
+python -m mnemik install
+python -m mnemik verify
 python -m mnemik doctor
 ```
 
-Restart your AI client once to activate the `mnemik` MCP server and lifecycle hooks.
+If needed, substitute `py -3.11` on Windows or `python3` on macOS/Linux. Runtime dependencies are all in the Python standard library. Run commands from the repository. Optionally use `python -m pip install -e .` for a global `mnemik` command in that environment. Keep the checkout and Python environment at their registered paths.
 
-## How Zero-Idle Automation Works
+For a **limited installation**, replace the general install and verify commands with these two lines.
 
-```text
-You send a prompt
-   └──▶ PreInvocation hook (only invocationNum == 0, ~140ms, 0 LLM tokens)
-          ├── SHA-1 hash check on Obsidian Vault (<5ms; imports edits, archives deletions)
-          ├── BM25 search over SQLite FTS5 for relevant rules/decisions/history snippets
-          ├── Per-conversation deduplication + 1,200-char hard cap
-          └── Injects compact recall (or {} if nothing relevant)
-
-AI finishes turn
-   └──▶ Stop hook (only when fullyIdle == true, ~130ms, 0 LLM tokens)
-          ├── Captures explicit #remember / #rule / #hatirla / #kural tags
-          ├── Incrementally indexes ONLY the current conversation & artifacts
-          ├── Syncs active workspace docs (STATE.md / ARCHITECTURE.md)
-          └── Returns {"decision": "allow"} — zero background processes remain
+```sh
+python -m mnemik install --clients codex antigravity
+python -m mnemik verify --clients codex antigravity
 ```
 
-## CLI Reference
+| Client identifier | User configuration | Integration |
+|---|---|---|
+| `codex` | `~/.codex/config.toml` | MCP, AGENTS.md and local session indexing |
+| `antigravity` | `~/.gemini/config/mcp_config.json` | MCP, GEMINI.md, local history, PreInvocation and Stop |
+| `claude` | `~/.claude.json` | Claude Code MCP and CLAUDE.md |
+| `cursor` | `~/.cursor/mcp.json` | MCP |
+| `windsurf` | `~/.codeium/windsurf/mcp_config.json` | MCP for versions using this legacy path |
 
-```bash
-# Incremental zero-token sync (Antigravity, Codex, project docs, Obsidian Vault)
-python -m mnemik sync
+See the client guides for [Codex](https://developers.openai.com/codex/mcp/), [Claude Code](https://code.claude.com/docs/en/mcp) and [Cursor](https://cursor.com/docs/context/mcp). Profiles using different paths may require manual configuration.
 
-# Search curated rules, decisions, and bug fixes
-python -m mnemik search "deploy" --kind decision
+- `--no-rules` skips global instructions. `--no-hooks` skips Antigravity events. `--no-obsidian` skips registration with the Obsidian desktop app. The local Markdown vault still works. These flags leave earlier registrations intact.
+- The installer checks and backs up client configuration, adds the managed sections, indexes sources and tests the server. Run the same command later with another client to add it. Existing connections remain.
+- `verify` checks the registered interpreter, MCP initialization, tool list and ping. An open application may still have the previous configuration in memory. Reconnect MCP or reopen that client once if it shows old tools. Some clients require enabling the server in their UI.
 
-# List or archive memories
-python -m mnemik list --kind rule
-python -m mnemik forget rule-a1b2c3d4e5
+## 3. Try a handoff
 
-# Search past conversations and artifacts with query-centered FTS5 snippets
-python -m mnemik history "authentication"
+1. Run `python -m mnemik vault path`. Obsidian is optional. If the vault does not appear in its list, open the folder manually.
+2. Tell one agent “Remember our Atlas export decision to use CSV” or run the save command below.
+3. Ask the other agent “Which export format did we pick for Atlas?” Use a fictional example for this check.
+4. Create and save a Markdown note in `06-Inbox`. While a Mnemik server is connected, the watcher checks for changes roughly once per second. The next search can retrieve the updated note.
 
-# Save a persistent decision (mirrors immediately to Obsidian Vault & Dashboard)
-python -m mnemik save --kind decision --title "Auth strategy" --body "Use OAuth2 PKCE." --project myapp
-
-# Manage the two-way Obsidian Vault
-python -m mnemik vault path
-python -m mnemik vault sync
-python -m mnemik vault export
-python -m mnemik vault register
-
-# Register an external project directory (read-only doc sync)
-python -m mnemik add-project "/path/to/project"
-
-# Run full health diagnostics (MCP, hooks, Obsidian, rules, DB stats)
-python -m mnemik doctor
-
-# Cleanly remove global MCP registrations, hooks, and rules
-python -m mnemik uninstall --clients antigravity codex claude
+```sh
+python -m mnemik save --kind decision --project Atlas --title "Export format" --body "Use CSV"
+python -m mnemik search CSV --project Atlas
+python -m mnemik history --source antigravity --limit 2
+python -m mnemik usage
 ```
 
-## MCP Tools
+For “Continue where we left off in Antigravity”, the agent can search short notes and then recent transcript excerpts. Include a project name when several are in progress. Mnemik cannot rewrite a running conversation, guarantee that an agent will call a tool or read messages the host has yet to write to disk.
 
-| Tool | Purpose |
-| :--- | :--- |
-| `memory_search` | BM25 search with Turkish/English normalization over active memories and Obsidian notes |
-| `memory_save` | Persist a rule, decision, fix, or note with instant Obsidian Vault mirror and `supersedes` support |
-| `history_search` | On-demand recall over active/archived chats, artifacts, and project docs with FTS5 snippets |
-| `bg_chat` | Spawn (`create`), list (`list`), or inspect (`status`) background Antigravity conversations |
-| `brain_sync` | Trigger fast incremental re-index (including Obsidian Vault) and return health stats |
+## 4. Add optional archives
 
-## Testing
+No external data is needed for setup. To add your own exports, give the agent a **local path** and ask it to “Import this folder locally with Mnemik, keep raw data out of chat and report counts only.” Substitute your own paths below.
 
-```bash
-python -m unittest discover -s tests -v
+```sh
+python -m mnemik import-takeout "/data/Takeout" --watch
+python -m mnemik import-text "/data/transcripts"
+python -m mnemik add-project "/data/Atlas"
+python -m mnemik history "old idea" --deep
+python -m mnemik history "editing" --source google_search
 ```
 
-## License
+| Source | What gets indexed |
+|---|---|
+| Google Takeout | Gemini Apps, AI Mode and Search. English and Turkish activity JSON/HTML, folders and ZIP files. No account access. `--watch` remembers that location for future local changes. |
+| Conversation and media archives | `import-text` indexes UTF-8 TXT, MD, SRT and VTT files once. Rerun after changes. Provide transcripts for audio and video. Images and binary media are ignored. |
+| Project | `add-project` registers README, STATE, ARCHITECTURE, AGENTS and GEMINI Markdown files in the project root. |
+| Obsidian | Notes in the dedicated vault’s `06-Inbox` become searchable. Keep personal notes out of the generated `00-Dashboard.md`. |
 
-MIT — see [LICENSE](LICENSE).
+Takeout conversations split after six hours of inactivity. Only recurring or research-oriented Google Search groups enter the index. Other searches stay in your original export. Ordinary history searches exclude these archives. Use `--deep` or a specific `--source` to search them. Pasting entire archives into chat consumes model context.
+
+**Keep independent backups.** The index holds shortened and filtered text. Keep the original media, exports and full conversations elsewhere. Reimporting the same data updates stable IDs. Removing a file does not automatically erase past indexed excerpts.
+
+## Privacy
+
+- Mnemik makes no outbound calls to Google, social platforms, analytics services or its developer. Cloning the repository contacts the Git host.
+- Local inputs can include selected Codex and Antigravity histories, discovered older Antigravity profiles, vault notes, supported files in the active Antigravity workspace and paths you register. All agents sharing this store can query the same records. Tiers control retrieval, not access permissions.
+- `~/.mnemik` holds readable text, SQLite data, source paths and configuration backups. Backups may contain other services’ secrets. Restrict access and keep the directory out of source control and public folders. Pattern-based redaction can miss secrets.
+- Tool results, automatically inserted text, attachments supplied directly to an AI and Obsidian sync are subject to the corresponding services’ policies. Local indexing invokes no model. Text delivered to a model can consume context and quota.
+
+[Retrieval, layers and usage](ARCHITECTURE.md) · [Updates, removal and recovery](STATE.md)
