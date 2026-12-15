@@ -95,6 +95,12 @@ Takeout conversations split after six hours of inactivity. Only recurring or res
 
 **Keep independent backups.** The index holds shortened and filtered text. Keep the original media, exports and full conversations elsewhere. Reimporting the same data updates stable IDs. Removing a file does not automatically erase past indexed excerpts.
 
+## Automatic recall gate and per-prompt switch
+
+The `PreInvocation` hook injects notes only when they are statistically relevant: a note must cover at least 35% of the prompt's IDF-weighted concepts (at least 2 distinct concepts) and score at least one standard deviation above the mean of the whole live memory pool. Coincidental one-word overlaps inject nothing.
+
+For original work with no past context, start a prompt with `beyni kullanma` (or `no brain`). Recall is then silent for that **workspace folder and conversation only**, and workspace docs are not indexed, until you send `beyni kullan` (or `brain on`). Other folders and conversations are unaffected.
+
 ## Privacy
 
 - Mnemik makes no outbound calls to Google, social platforms, analytics services or its developer. Cloning the repository contacts the Git host.
