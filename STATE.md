@@ -8,6 +8,7 @@
   - Multi-client global rule installer/uninstaller (`GEMINI.md`, `AGENTS.md`, `CLAUDE.md`) and full Claude Code uninstall.
   - Explicit `#remember` / `#rule` / `#hatirla` / `#kural` zero-token capture in `Stop` hook.
   - CLI `list` & `forget` commands, enhanced `doctor` registration verification, `pyproject.toml`, and GitHub Actions CI.
+- Added incremental stdlib-only Google Takeout importer (`mnemik/takeout.py` + `mnemik import-takeout <path>`): TR/EN JSON/HTML/ZIP support, 6+ hour time-gap segmentation, high-signal Search clustering, PII/secret redaction, and compressed digest packets.
 
 ## Next Step
-- Run full test suite, install locally, verify live hooks & Obsidian registration, and publish both EN (`tufan4/mnemik`) and TR (`tufan4/mnemik-tr`) repositories.
+- Re-run `mnemik import-takeout` whenever future Takeout archives (e.g. `Takeout5`) are added.

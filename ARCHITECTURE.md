@@ -16,6 +16,7 @@
 - `mnemik/hooks.py`: Zero-idle Antigravity lifecycle hooks (`PreInvocation` smart recall + dedup; `Stop` fast single-conversation sync + explicit `#remember`/`#rule`/`#hatirla`/`#kural` capture).
 - `mnemik/hook_entry.py`: Cross-platform zero-env entry point invoked by `~/.gemini/config/hooks.json`.
 - `mnemik/indexer.py`: Zero-token read-only miners for Antigravity, Codex, single-conversation incremental updates, project docs, and Obsidian Vault sync.
+- `mnemik/takeout.py`: Stdlib-only incremental Google Takeout parser (TR/EN JSON, HTML, ZIP) with 6+ hour time-gap topic segmentation, high-signal Search clustering, secret redaction, and 30-40 KB compressed digest generation (`mnemik import-takeout`).
 - `mnemik/bg_agent.py`: Local HTTP+JSON client for spawning and monitoring background Antigravity conversations.
 - `mnemik/mcp_server.py`: Pure-stdlib JSON-RPC 2.0 MCP stdio server.
 - `mnemik/installer.py`: Idempotent, backup-first installer/uninstaller and status inspector for MCP configs, Antigravity `hooks.json`, Obsidian registry, and compact global rules (`GEMINI.md`, `AGENTS.md`, `CLAUDE.md`).
